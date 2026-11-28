@@ -1,0 +1,41 @@
+spring:
+  application:
+    name: merchant-service
+
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/expresspay_v2?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
+    username: ${DB_USERNAME:merchant_svc}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      minimum-idle: 2
+      connection-timeout: 3000
+      max-lifetime: 1800000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  server:
+    port: ${SERVER_PORT:8081}
+    shutdown: graceful
+  management:
+    endpoints:
+      web:
+        exposure:
+          include: health
+    endpoint:
+      health:
+        probes:
+          enabled: true
+        group:
+          readiness:
+            include: readinessState,db
+  app:
+    admin:
+      username: ${ADMIN_USERNAME:admin}
+      password: ${ADMIN_PASSWORD}
+    kms:
+      endpoint: ${KMS_ENDPOINT:http://localhost:8090}
+      region: ${KMS_REGION:ap-south-1}
+      key-id: ${KMS_KEY_ID:alias/expresspay-master}
+#  change_me

@@ -1,0 +1,30 @@
+# Build output
+target/
+build/
+*.class
+*.log
+
+# IDEs (settings can contain local passwords)
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+application-local.yaml
+db/*.local.sql
+
+# macOS
+.DS_Store
+
+# Old SQL drafts
+db/old/
