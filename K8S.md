@@ -12,8 +12,9 @@ Last updated: 2026-11-29
 |---|---|
 | Database schema and users (`db/01-schema.sql`, `db/02-users.sql`) | Done |
 | merchant-service `pom.xml` | Done |
-| merchant-service `application.yaml` | Added |
-| merchant-service Java code | Planned |
+| merchant-service `application.yaml` | Done |
+| merchant-service main class: starts and connects to MySQL | Done |
+| merchant-service APIs, security and KMS | Planned |
 | Dockerfiles | Planned |
 | `kind` cluster and manifests | Planned |
 
@@ -24,11 +25,11 @@ Last updated: 2026-11-29
 | Setting | Value | Why it matters in Kubernetes | Status |
 |---|---|---|---|
 | `spring.application.name` | merchant-service | Name shown in logs; we will use the same name for the Service and Deployment | Added |
-| `server.port` | `SERVER_PORT`, default 8081 | `containerPort` and Service `targetPort` | Added |
+| `server.port` | `SERVER_PORT`, default 8081 | `containerPort` and Service `targetPort` | Done |
 | `server.shutdown` | graceful | Requests finish when a Pod stops (`SIGTERM`). Wait is 30 s by default, and so is `terminationGracePeriodSeconds`, so these need tuning | Added |
-| Health endpoints | only `health` exposed | Used by probes | Added |
-| Liveness | `/actuator/health/liveness` | Failure restarts the container | Added |
-| Readiness | `/actuator/health/readiness` (includes `db`) | Failure removes the Pod from the Service, without a restart | Added |
+| Health endpoints | only `health` exposed | Used by probes | Done |
+| Liveness | `/actuator/health/liveness` | Failure restarts the container | Done |
+| Readiness | `/actuator/health/readiness` (includes `db`) | Failure removes the Pod from the Service, without a restart | Done |
 | `hikari.maximum-pool-size` | `DB_POOL_SIZE`, default 10 | Total connections = Pods × pool size. MySQL allows 151 by default | Added |
 | `hikari.connection-timeout` | 3 s | Fail quickly when no connection is free | Added |
 | `ddl-auto` | validate | Pods never change the schema; startup fails if code and tables differ | Added |
@@ -58,7 +59,7 @@ ConfigMap = ordinary settings. Secret = passwords and keys.
 
 | Item | Concept | Status |
 |---|---|---|
-| Allow the health paths without a password in Spring Security | Probes send no credentials | Planned |
+| Allow the health paths without a password in our own Spring Security setup (Spring's default allows them today) | Probes send no credentials | Planned |
 | Dockerfile (JAR built by `spring-boot-maven-plugin`, Java 17) | Images and layers | Planned |
 | `.dockerignore` (exclude `target/`, `.idea/`) | Build context | Planned |
 | Choose a KMS emulator | Supporting service | Planned |
@@ -82,3 +83,12 @@ ConfigMap = ordinary settings. Secret = passwords and keys.
 | `notification_event` read with `FOR UPDATE SKIP LOCKED` | Several notification Pods can share the work |
 | Gateway URLs in configuration | Set per environment through a ConfigMap |
 | Services keep no session state | Any Pod can serve any request |
+
+## 6. Lessons so far
+
+| Seen | Lesson for Kubernetes |
+|---|---|
+| Wrongly indented YAML keys were silently ignored | Check indentation in manifests |
+| Readiness includes `db`: with MySQL stopped (test server), readiness returned 503 and liveness 200 | A database outage should stop traffic, not restart Pods |
+| A database user without grants stopped startup (error 1044) | In a Pod this appears as `CrashLoopBackOff`; read the logs for the first `Caused by` |
+

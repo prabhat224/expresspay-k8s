@@ -15,27 +15,26 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
-  server:
-    port: ${SERVER_PORT:8081}
-    shutdown: graceful
-  management:
-    endpoints:
-      web:
-        exposure:
-          include: health
-    endpoint:
-      health:
-        probes:
-          enabled: true
-        group:
-          readiness:
-            include: readinessState,db
-  app:
-    admin:
-      username: ${ADMIN_USERNAME:admin}
-      password: ${ADMIN_PASSWORD}
-    kms:
-      endpoint: ${KMS_ENDPOINT:http://localhost:8090}
-      region: ${KMS_REGION:ap-south-1}
-      key-id: ${KMS_KEY_ID:alias/expresspay-master}
-#  change_me
+server:
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+app:
+  admin:
+    username: ${ADMIN_USERNAME:admin}
+    password: ${ADMIN_PASSWORD}
+  kms:
+    endpoint: ${KMS_ENDPOINT:http://localhost:8090}
+    region: ${KMS_REGION:ap-south-1}
+    key-id: ${KMS_KEY_ID:alias/expresspay-master}
