@@ -14,6 +14,7 @@ Last updated: 2026-11-29
 | merchant-service `pom.xml` | Done |
 | merchant-service `application.yaml` | Done |
 | merchant-service main class: starts and connects to MySQL | Done |
+| merchant-service entities and repositories (checked against the schema at startup) | Done |
 | merchant-service APIs, security and KMS | Planned |
 | Dockerfiles | Planned |
 | `kind` cluster and manifests | Planned |
