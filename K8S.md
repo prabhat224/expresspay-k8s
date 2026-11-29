@@ -63,7 +63,7 @@ ConfigMap = ordinary settings. Secret = passwords and keys.
 | Allow the health paths without a password in our own Spring Security setup (Spring's default allows them today) | Probes send no credentials | Planned |
 | Dockerfile (JAR built by `spring-boot-maven-plugin`, Java 17) | Images and layers | Planned |
 | `.dockerignore` (exclude `target/`, `.idea/`) | Build context | Planned |
-| Choose a KMS emulator | Supporting service | Planned |
+| Run the KMS emulator in Docker (see section 7) | Supporting service; needs persistent storage | Done |
 | Real database passwords instead of `change_me` | Secret | Planned |
 | MySQL in the cluster, initialised from `db/` | StatefulSet, PersistentVolumeClaim | Planned |
 | Deployment and Service per application | Replicas, service DNS | Planned |
@@ -92,4 +92,82 @@ ConfigMap = ordinary settings. Secret = passwords and keys.
 | Wrongly indented YAML keys were silently ignored | Check indentation in manifests |
 | Readiness includes `db`: with MySQL stopped (test server), readiness returned 503 and liveness 200 | A database outage should stop traffic, not restart Pods |
 | A database user without grants stopped startup (error 1044) | In a Pod this appears as `CrashLoopBackOff`; read the logs for the first `Caused by` |
+
+## 7. KMS emulator
+
+| Item | Value |
+|---|---|
+| Image | `nsmithuk/local-kms` (arm64; tested on this Mac). Local use only |
+| Ports | 8080 in the container, published as `127.0.0.1:8090` on the Mac |
+| Data | `/data`, kept in the Docker volume `expresspay-kms-data`. Losing it makes stored data keys unreadable |
+| Region | `KMS_REGION=ap-south-1` |
+| Master key | Alias `alias/expresspay-master`, created once |
+| In Kubernetes (planned) | One replica with a PersistentVolumeClaim |
+
+### Setup steps
+
+Run each command on one line. Steps 2 and 3 are needed only once per volume.
+
+**1. Start the container**
+
+```bash
+docker run -d --name expresspay-kms --restart unless-stopped -p 127.0.0.1:8090:8080 -e KMS_REGION=ap-south-1 -v expresspay-kms-data:/data nsmithuk/local-kms
+```
+
+| Option | Meaning |
+|---|---|
+| `-d` | Run in the background |
+| `--name` | Name used to refer to the container |
+| `--restart unless-stopped` | Restart with Docker unless stopped by hand |
+| `-p 127.0.0.1:8090:8080` | Mac port 8090 to container port 8080, this Mac only |
+| `-e` | Set an environment variable |
+| `-v expresspay-kms-data:/data` | Keep `/data` in a volume |
+
+**2. Create the master key**
+
+```bash
+KEY_ID=$(curl -s localhost:8090/ -H 'X-Amz-Target: TrentService.CreateKey' -H 'Content-Type: application/x-amz-json-1.1' -d '{"Description":"ExpressPay master key"}' | grep -o '"KeyId":"[^"]*"' | cut -d'"' -f4); echo $KEY_ID
+```
+
+**3. Create the alias** (same terminal as step 2)
+
+```bash
+curl -i localhost:8090/ -H 'X-Amz-Target: TrentService.CreateAlias' -H 'Content-Type: application/x-amz-json-1.1' -d "{\"AliasName\":\"alias/expresspay-master\",\"TargetKeyId\":\"$KEY_ID\"}"
+```
+
+**4. Check**
+
+```bash
+docker ps --filter name=expresspay-kms
+docker logs expresspay-kms
+curl -s localhost:8090/ -H 'X-Amz-Target: TrentService.ListAliases' -H 'Content-Type: application/x-amz-json-1.1' -d '{}'
+```
+
+### Everyday commands
+
+| Command | Does |
+|---|---|
+| `docker stop expresspay-kms` | Stop the container |
+| `docker start expresspay-kms` | Start it again |
+| `docker rm -f expresspay-kms` | Delete the container; the volume and keys remain |
+| `docker volume inspect expresspay-kms-data` | Show volume details |
+| `docker run --rm -v expresspay-kms-data:/d:ro alpine ls -la /d` | List the volume's files, read-only |
+
+**Never run** `docker volume rm expresspay-kms-data` unless you want to lose the master key.
+
+### Container and volume
+
+| | Container | Volume |
+|---|---|---|
+| What | A running program with its own filesystem | Storage managed by Docker |
+| After `docker rm` | Its files are deleted | Remains |
+| Kubernetes counterpart | Container in a Pod | PersistentVolumeClaim |
+
+On macOS, volumes live inside Docker's Linux virtual machine. This emulator stores its data as LevelDB files (a key-value store).
+
+### Problem seen
+
+| Error | Cause and fix |
+|---|---|
+| `invalid reference format`, then `command not found: --name` | Spaces after `\` broke a multi-line command. Run it as one line |
 
