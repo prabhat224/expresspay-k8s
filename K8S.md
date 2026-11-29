@@ -480,3 +480,27 @@ The exported `DB_URL` and `KMS_ENDPOINT` work only inside Docker. Use a new term
 |---|---|
 | `flag needs an argument: 'e' in -e` | A pasted command was split; use the short lines in step 6 |
 | `DeadlineExceeded` during build | Checking the base image timed out; build again |
+
+## 11. Docker Compose
+
+Status: done. `compose.yaml` in the project root runs merchant-service and KMS.
+
+Passwords come from the shell or from a `.env` file next to `compose.yaml` (ignored by Git, plain text, local use only). A shell variable overrides `.env`.
+
+| Compose item | Replaces |
+|---|---|
+| `services` | One `docker run` each |
+| `build`, `image` | `docker build -t` |
+| `ports`, `environment`, `volumes`, `networks` | `-p`, `-e`, `-v`, `--network` |
+| `${DB_PASSWORD:?...}` | Taken from the shell; Compose stops if it is missing |
+| `external: true` | Use the existing volume and network, so the master key is kept |
+| `KMS_ENDPOINT=http://kms:8080` | The service name works as a network name |
+| `depends_on` | Start order only; it does not wait for the service to be ready |
+
+| Command | Does |
+|---|---|
+| `docker compose up -d` | Create and start |
+| `docker compose up -d --build` | Rebuild the image, then start |
+| `docker compose ps` / `logs -f merchant-service` | Status and logs |
+| `docker compose down` | Remove the containers; the external volume and network remain |
+

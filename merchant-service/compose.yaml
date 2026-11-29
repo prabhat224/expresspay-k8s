@@ -1,0 +1,42 @@
+name: expresspay
+
+services:
+  kms:
+    image: nsmithuk/local-kms
+    container_name: expresspay-kms
+    restart: unless-stopped
+    environment:
+      KMS_REGION: ap-south-1
+    ports:
+      - "127.0.0.1:8090:8080"
+    volumes:
+      - kms-data:/data
+    networks:
+      - expresspay
+
+  merchant-service:
+    build: ./merchant-service
+    image: merchant-service:0.1
+    container_name: merchant-service
+    restart: unless-stopped
+    depends_on:
+      - kms
+    environment:
+      DB_URL: "jdbc:mysql://host.docker.internal:3306/expresspay_v2?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?ADMIN_PASSWORD is not set}
+      KMS_ENDPOINT: http://kms:8080
+    ports:
+      - "127.0.0.1:8081:8081"
+    networks:
+      - expresspay
+
+volumes:
+  kms-data:
+    name: expresspay-kms-data
+    external: true
+
+networks:
+  expresspay:
+    name: expresspay
+    external: true
