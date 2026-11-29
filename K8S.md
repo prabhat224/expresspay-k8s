@@ -17,7 +17,8 @@ Last updated: 2026-11-29
 | merchant-service entities and repositories (checked against the schema at startup) | Done |
 | merchant-service KMS client and data key service | Done |
 | merchant-service onboarding APIs and admin security (tested on temporary MySQL and KMS) | Done |
-| Dockerfiles | Planned |
+| merchant-service Dockerfile and container | Done |
+| Dockerfiles for the other services | Planned |
 | `kind` cluster and manifests | Planned |
 
 ## 2. Settings in the services
@@ -62,8 +63,8 @@ ConfigMap = ordinary settings. Secret = passwords and keys.
 | Item | Concept | Status |
 |---|---|---|
 | Allow the health paths without a password in our own Spring Security setup | Probes send no credentials | Done |
-| Dockerfile (JAR built by `spring-boot-maven-plugin`, Java 17) | Images and layers | Planned |
-| `.dockerignore` (exclude `target/`, `.idea/`) | Build context | Planned |
+| Dockerfile (JAR built by `spring-boot-maven-plugin`, Java 17) | Images and layers | Done |
+| `.dockerignore` (exclude `target/`, `.idea/`) | Build context | Done |
 | Run the KMS emulator in Docker (see section 7) | Supporting service; needs persistent storage | Done |
 | Real database passwords instead of `change_me` | Secret | Planned |
 | MySQL in the cluster, initialised from `db/` | StatefulSet, PersistentVolumeClaim | Planned |
@@ -245,3 +246,237 @@ An API key secret is returned only once, when the key is created. Do not save it
 | Error `1044` | The database user has no grants. Run `db/02-users.sql` |
 | `409` | That `merchantId` already exists |
 
+## 10. merchant-service in Docker
+
+Status: done. The image builds from the project files and the container runs with readiness UP.
+
+| Item | Detail |
+|---|---|
+| Files | `merchant-service/Dockerfile`, `merchant-service/.dockerignore` |
+| Build | Two stages: JDK 17 builds, JRE 17 runs |
+| Layers | Dependencies are separate from application classes, so code changes rebuild little |
+| User | UID 10001, not root |
+| Network | `expresspay`; containers reach each other by name |
+| MySQL (on the Mac) | `host.docker.internal:3306` |
+| KMS (container) | `http://expresspay-kms:8080` |
+| Passwords | `-e DB_PASSWORD -e ADMIN_PASSWORD` pass values from the shell; never written into the image |
+| Stop | `docker stop` sends `SIGTERM`; graceful shutdown runs; exit code 143 is normal |
+
+### Step by step
+
+Outputs below were taken from this Mac. IDs, times and IP addresses will differ on another run.
+
+#### What comes from where
+
+| Item | Comes from |
+|---|---|
+| Image `merchant-service:0.1` | Built by you from `merchant-service/Dockerfile` |
+| `eclipse-temurin:17-jdk`, `17-jre` | Downloaded from Docker Hub by the build |
+| Java libraries | Downloaded by Maven during the build, listed in `pom.xml` |
+| Port 8081 | `server.port` in `application.yaml` |
+| Paths such as `/api/v1/merchants` | `MerchantController` |
+| `DB_USERNAME` | Default `merchant_svc` in `application.yaml` |
+| `DB_PASSWORD` | Typed by you; must match the MySQL user (`db/02-users.sql` creates the user) |
+| `ADMIN_PASSWORD` | Chosen by you; used by `SecurityConfig` |
+| `DB_URL`, `KMS_ENDPOINT` | Set by you in the terminal; override the YAML defaults |
+| Name `expresspay-kms`, internal port 8080 | The KMS container (section 7) |
+| `host.docker.internal` | Provided by Docker Desktop; means your Mac |
+| Container IP addresses | Assigned by Docker |
+
+#### Step 1: build the image
+
+```bash
+cd ~/Desktop/expresspay-k8s/merchant-service
+docker build -t merchant-service:0.1 .
+```
+
+`-t` names and tags the image. `.` sends this folder (minus `.dockerignore` entries) to Docker.
+
+```
+[+] Building 4.5s (21/21) FINISHED
+ => CACHED [build 5/8] RUN ./mvnw -B -q dependency:go-offline
+ => CACHED [stage-1 4/7] COPY --from=build /build/extracted/dependenc
+ => naming to docker.io/library/merchant-service:0.1
+```
+
+`CACHED` means the earlier result was reused. A first build without cache takes longer.
+
+```bash
+docker history merchant-service:0.1
+```
+
+```
+0B       ENTRYPOINT ["java" "-jar" "app.jar"]
+0B       USER 10001
+41kB     COPY /build/extracted/application/ ./           <- our code
+73.6MB   COPY /build/extracted/dependencies/ ./          <- libraries
+41kB     RUN useradd --system --uid 10001 appuser
+```
+
+#### Step 2: create the network (once)
+
+```bash
+docker network create expresspay
+```
+
+Output: the network ID, for example `ffc7ffa88821...`
+
+#### Step 3: connect the KMS container (once)
+
+```bash
+docker network connect expresspay expresspay-kms
+```
+
+No output means success.
+
+#### Step 4: set the passwords
+
+Run one at a time. Nothing is shown while typing.
+
+```bash
+read -s "DB_PASSWORD?merchant_svc password: " && export DB_PASSWORD
+read -s "ADMIN_PASSWORD?Admin password: " && export ADMIN_PASSWORD
+```
+
+Check without displaying them:
+
+```bash
+[ -n "$DB_PASSWORD" ] && echo "DB set"; [ -n "$ADMIN_PASSWORD" ] && echo "ADMIN set"
+MYSQL_PWD="$DB_PASSWORD" mysql -h 127.0.0.1 -u merchant_svc -e "SELECT CURRENT_USER();"
+```
+
+```
+DB set
+ADMIN set
++----------------+
+| CURRENT_USER() |
++----------------+
+| merchant_svc@% |
++----------------+
+```
+
+A `%` after the password prompt is zsh showing that the line had no newline.
+
+#### Step 5: set the addresses
+
+```bash
+export DB_HOST=host.docker.internal:3306
+export DB_OPTS='connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true'
+export DB_URL="jdbc:mysql://$DB_HOST/expresspay_v2?$DB_OPTS"
+export KMS_ENDPOINT=http://expresspay-kms:8080
+```
+
+No output. `DB_HOST` and `DB_OPTS` only help build `DB_URL`.
+
+#### Step 6: run the container
+
+```bash
+opts=(-d --name merchant-service --network expresspay)
+opts+=(-p 127.0.0.1:8081:8081)
+opts+=(-e DB_URL -e DB_PASSWORD)
+opts+=(-e ADMIN_PASSWORD -e KMS_ENDPOINT)
+docker run $opts merchant-service:0.1
+```
+
+| Part | Meaning |
+|---|---|
+| `-d` | Run in the background |
+| `--name` | Container name |
+| `--network` | Join the network |
+| `-p 127.0.0.1:8081:8081` | Mac port to container port, this Mac only |
+| `-e NAME` | Copy the variable from the terminal into the container |
+| Image name | Comes after all options; anything after it is passed to the app |
+
+Output: the container ID, for example `a142fc2fe0b0...`
+
+#### Step 7: check
+
+```bash
+docker logs -f merchant-service
+```
+
+```
+HikariPool-1 - Start completed.
+Tomcat started on port 8081 (http) with context path '/'
+Started MerchantServiceApplication in 2.801 seconds
+```
+
+`Ctrl+C` stops following the logs; the container keeps running.
+
+```bash
+docker ps
+```
+
+```
+NAMES              IMAGE                  STATUS         PORTS
+merchant-service   merchant-service:0.1   Up 9 minutes   127.0.0.1:8081->8081/tcp
+expresspay-kms     nsmithuk/local-kms     Up 3 hours     127.0.0.1:8090->8080/tcp
+```
+
+```bash
+docker network inspect expresspay
+```
+
+The `Containers` section lists both (summarised):
+
+```
+merchant-service  172.24.0.3/16
+expresspay-kms    172.24.0.2/16
+```
+
+```bash
+docker exec merchant-service id
+```
+
+```
+uid=10001(appuser) gid=999(appuser) groups=999(appuser)
+```
+
+```bash
+curl -i localhost:8081/actuator/health/readiness
+```
+
+```
+HTTP/1.1 200
+{"status":"UP"}
+```
+
+### How traffic flows
+
+```
+Postman ── localhost:8081 ──> [merchant-service] ── expresspay-kms:8080 ──> [expresspay-kms]
+                                      └────────── host.docker.internal:3306 ──> MySQL on the Mac
+```
+
+### How a password reaches the app
+
+terminal variable → `docker run -e` → Docker engine → container environment → `application.yaml` `${DB_PASSWORD}` → MySQL login
+
+- The network carries traffic only. Other containers on it do not receive these variables.
+- The password is not in the image or in Git.
+- It stays in the container's settings until the container is removed, and `docker inspect` can show it.
+- In Kubernetes (planned): a Secret.
+
+### Later: change code, stop, remove
+
+```bash
+docker build -t merchant-service:0.1 .
+docker rm -f merchant-service
+```
+
+Then repeat step 6 (steps 4 and 5 too if the terminal is new).
+
+| Command | Does |
+|---|---|
+| `docker stop merchant-service` | Stop (graceful shutdown) |
+| `docker start merchant-service` | Start the same container again |
+| `docker rm -f merchant-service` | Delete the container; the image remains |
+
+The exported `DB_URL` and `KMS_ENDPOINT` work only inside Docker. Use a new terminal for `./mvnw spring-boot:run`.
+
+### Problems seen
+
+| Problem | Fix |
+|---|---|
+| `flag needs an argument: 'e' in -e` | A pasted command was split; use the short lines in step 6 |
+| `DeadlineExceeded` during build | Checking the base image timed out; build again |
