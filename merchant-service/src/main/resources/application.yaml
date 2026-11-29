@@ -2,6 +2,10 @@ spring:
   application:
     name: merchant-service
 
+  mvc:
+    problemdetails:
+      enabled: true
+
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/expresspay_v2?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
     username: ${DB_USERNAME:merchant_svc}

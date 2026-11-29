@@ -15,7 +15,8 @@ Last updated: 2026-11-29
 | merchant-service `application.yaml` | Done |
 | merchant-service main class: starts and connects to MySQL | Done |
 | merchant-service entities and repositories (checked against the schema at startup) | Done |
-| merchant-service APIs, security and KMS | Planned |
+| merchant-service KMS client and data key service | Done |
+| merchant-service onboarding APIs and admin security (tested on temporary MySQL and KMS) | Done |
 | Dockerfiles | Planned |
 | `kind` cluster and manifests | Planned |
 
@@ -60,7 +61,7 @@ ConfigMap = ordinary settings. Secret = passwords and keys.
 
 | Item | Concept | Status |
 |---|---|---|
-| Allow the health paths without a password in our own Spring Security setup (Spring's default allows them today) | Probes send no credentials | Planned |
+| Allow the health paths without a password in our own Spring Security setup | Probes send no credentials | Done |
 | Dockerfile (JAR built by `spring-boot-maven-plugin`, Java 17) | Images and layers | Planned |
 | `.dockerignore` (exclude `target/`, `.idea/`) | Build context | Planned |
 | Run the KMS emulator in Docker (see section 7) | Supporting service; needs persistent storage | Done |
@@ -170,4 +171,77 @@ On macOS, volumes live inside Docker's Linux virtual machine. This emulator stor
 | Error | Cause and fix |
 |---|---|
 | `invalid reference format`, then `command not found: --name` | Spaces after `\` broke a multi-line command. Run it as one line |
+
+### How the KMS settings are mapped
+
+Environment variable → `application.yaml` → Java (`config/KmsProperties.java`, prefix `app.kms`)
+
+| Environment variable | YAML key | Java | Default (Mac) | In Kubernetes (planned, ConfigMap) |
+|---|---|---|---|---|
+| `KMS_ENDPOINT` | `app.kms.endpoint` | `endpoint()` | `http://localhost:8090` | `http://kms:8080` (the KMS Service) |
+| `KMS_REGION` | `app.kms.region` | `region()` | `ap-south-1` | `ap-south-1` |
+| `KMS_KEY_ID` | `app.kms.key-id` | `keyId()` | `alias/expresspay-master` | `alias/expresspay-master` |
+
+- YAML `key-id` binds to Java `keyId`.
+- The emulator's region (`-e KMS_REGION` on the container) should match the app's region.
+- Port 8090 exists only on the Mac. Inside a container network the emulator listens on 8080.
+- With an endpoint set, the app uses dummy credentials. For real AWS KMS the endpoint is left empty and real credentials are used.
+
+## 8. merchant-service at runtime
+
+| Item | Detail | Why it matters in Kubernetes |
+|---|---|---|
+| Needs to start | MySQL, `DB_PASSWORD`, `ADMIN_PASSWORD` | A missing variable or database stops startup |
+| Needs per request | KMS, only for onboarding | KMS down: onboarding returns 500, other APIs keep working. KMS is not part of readiness |
+| State | None kept in the app | Several replicas can run at once |
+| Duplicate onboarding | Unique index on `merchant_id`, returns 409 | Safe when different Pods receive the same request |
+| Admin password check | BCrypt, on every admin request | Uses noticeable CPU; relevant to CPU limits and load tests |
+
+## 9. Run and test merchant-service on the Mac
+
+### How the admin login is set
+
+`ADMIN_USERNAME` / `ADMIN_PASSWORD` → `application.yaml` (`app.admin.*`) → `config/AdminProperties` → `config/SecurityConfig`
+
+- Username defaults to `admin`. The password has no default and must be set.
+- One admin user is created in memory at startup, with a BCrypt hash of the password. Nothing is stored in the database.
+- `/api/v1/merchants/**` requires this login (HTTP Basic). Health endpoints are open. Everything else is denied.
+- To change either value, set the variable and restart.
+- In Kubernetes (planned): both come from a Secret.
+
+### Start
+
+MySQL must be running. Run these one at a time, in the same terminal.
+
+```bash
+cd ~/Desktop/expresspay-k8s/merchant-service
+docker start expresspay-kms
+read -s "DB_PASSWORD?merchant_svc password: " && export DB_PASSWORD
+read -s "ADMIN_PASSWORD?Choose an admin password: " && export ADMIN_PASSWORD
+./mvnw spring-boot:run
+```
+
+### Test
+
+`curl` asks for the admin password. In Postman, use Authorization → Basic Auth.
+
+```bash
+curl -i localhost:8081/actuator/health/readiness
+curl -i -u admin -H 'Content-Type: application/json' -d '{"merchantId":"amazon_in","merchantName":"Amazon India"}' localhost:8081/api/v1/merchants
+curl -i -u admin localhost:8081/api/v1/merchants/amazon_in
+curl -i -u admin -X PATCH -H 'Content-Type: application/json' -d '{"merchantName":"Amazon IN"}' localhost:8081/api/v1/merchants/amazon_in
+curl -i -u admin -X POST localhost:8081/api/v1/merchants/amazon_in/keys
+curl -i -u admin -X DELETE localhost:8081/api/v1/merchants/amazon_in/keys/KEY_PREFIX
+```
+
+An API key secret is returned only once, when the key is created. Do not save it in project files.
+
+### Problems seen
+
+| Symptom | Cause and fix |
+|---|---|
+| `401` | No Basic auth sent, or wrong username or password |
+| `Unable to determine Dialect` at startup | The database connection failed. Read the earlier lines; check `DB_PASSWORD` |
+| Error `1044` | The database user has no grants. Run `db/02-users.sql` |
+| `409` | That `merchantId` already exists |
 

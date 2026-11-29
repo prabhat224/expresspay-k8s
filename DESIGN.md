@@ -375,7 +375,7 @@ Every service also exposes `/actuator/health/liveness` and `/actuator/health/rea
 
 | Route | Auth | Use |
 |---|---|---|
-| POST /api/v1/merchants | Admin | Onboard: create data key and merchant, return first API key once |
+| POST /api/v1/merchants | Admin | Onboard in one call: takes `merchantId`, `merchantName`, optional `webhookUrl`; creates data key, merchant and first API key; returns the secret once. Duplicate ID: 409 |
 | GET /api/v1/merchants/{merchantId} | Admin | View a merchant |
 | PATCH /api/v1/merchants/{merchantId} | Admin | Change name, webhook or is_active |
 | POST /api/v1/merchants/{merchantId}/keys | Admin | Issue another API key |
