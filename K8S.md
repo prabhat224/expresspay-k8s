@@ -19,7 +19,9 @@ Last updated: 2026-11-29
 | merchant-service onboarding APIs and admin security (tested on temporary MySQL and KMS) | Done |
 | merchant-service Dockerfile and container | Done |
 | Dockerfiles for the other services | Planned |
-| `kind` cluster and manifests | Planned |
+| `kind` cluster | Done |
+| merchant-service manifests | Done |
+| Manifests for the other services | Planned |
 
 ## 2. Settings in the services
 
@@ -503,4 +505,64 @@ Passwords come from the shell or from a `.env` file next to `compose.yaml` (igno
 | `docker compose up -d --build` | Rebuild the image, then start |
 | `docker compose ps` / `logs -f merchant-service` | Status and logs |
 | `docker compose down` | Remove the containers; the external volume and network remain |
+
+## 12. kind cluster
+
+Status: done. Created from `k8s/kind-cluster.yaml` with node image `kindest/node:v1.37.0`.
+
+| Item | Value |
+|---|---|
+| Cluster name | `expresspay` (kubectl context `kind-expresspay`) |
+| Nodes | 1 control plane, 2 workers, each a Docker container |
+| Port mapping | Mac `127.0.0.1:9081` to node port 30081, for merchant-service later. Can only be set when the cluster is created |
+| Docker resources seen | 8 CPUs, about 7.75 GiB |
+
+```bash
+kind create cluster --config k8s/kind-cluster.yaml
+kubectl get nodes
+kubectl get pods -A
+kind delete cluster --name expresspay
+```
+
+## 13. merchant-service on Kubernetes
+
+Status: done. Running in cluster `expresspay` from `k8s/merchant-service/`, readiness 200 on `localhost:9081`.
+
+| Object | Job | Replaces in Compose |
+|---|---|---|
+| ConfigMap `merchant-config` | Ordinary settings | `environment` |
+| Secret `merchant-secret` | Passwords, created with `kubectl`, never saved in a file | `.env` |
+| Deployment `merchant-service` | Keeps the requested number of Pods running; probes and resources | the service entry and `restart` |
+| Service `merchant-service` | Stable name; NodePort 30081, reached at `localhost:9081` | `ports` |
+
+MySQL and KMS stay outside the cluster for now, reached through `host.docker.internal` (3306 and 8090).
+
+```bash
+docker start expresspay-kms
+kind load docker-image merchant-service:0.1 --name expresspay
+s=(--from-literal=DB_PASSWORD="$DB_PASSWORD")
+s+=(--from-literal=ADMIN_PASSWORD="$ADMIN_PASSWORD")
+kubectl create secret generic merchant-secret $s
+kubectl apply -f k8s/merchant-service/
+kubectl rollout status deployment/merchant-service
+kubectl get pods,svc -o wide
+kubectl logs -f deployment/merchant-service
+curl -i localhost:9081/actuator/health/readiness
+```
+
+| Command | Use |
+|---|---|
+| `kubectl describe pod <name>` | Events: why a Pod is not starting |
+| `kubectl logs <name> --previous` | Logs of the container before a restart |
+| `kubectl rollout restart deployment/merchant-service` | Pick up changed ConfigMap or Secret values |
+| `kubectl delete pod <name>` | The Deployment creates a replacement |
+| `kubectl scale deployment merchant-service --replicas=3` | Run more copies |
+
+### Problems seen
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `unknown field ...startupProbe.livenessProbe` | Probes indented under `startupProbe` | Put the three probes at the same level |
+| `CrashLoopBackOff`, log `invalid format: UT C` | A quoted value in the ConfigMap was split over two lines; YAML joined them with a space | Keep `DB_URL` on one line, `kubectl apply`, then `kubectl rollout restart` |
+| Rollout shows an old and a new Pod | A rolling update keeps the old Pod until the new one is ready | Wait; the old Pod is then terminated |
 
