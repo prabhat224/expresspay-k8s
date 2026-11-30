@@ -566,3 +566,137 @@ curl -i localhost:9081/actuator/health/readiness
 | `CrashLoopBackOff`, log `invalid format: UT C` | A quoted value in the ConfigMap was split over two lines; YAML joined them with a space | Keep `DB_URL` on one line, `kubectl apply`, then `kubectl rollout restart` |
 | Rollout shows an old and a new Pod | A rolling update keeps the old Pod until the new one is ready | Wait; the old Pod is then terminated |
 
+## 14. Kubernetes wiring
+
+```
+Postman / curl
+      │ localhost:9081                     (kind-cluster.yaml: hostPort)
+      ▼
+control-plane node, port 30081             (kind-cluster.yaml: containerPort)
+      ▼
+Service merchant-service                   (service.yaml: nodePort 30081, port 8081)
+      │ selector app=merchant-service
+      ▼
+Pod, port 8081                             (deployment.yaml: label, targetPort)
+      ├── settings   ◀ ConfigMap merchant-config
+      ├── passwords  ◀ Secret merchant-secret
+      ├── host.docker.internal:3306 ──▶ MySQL on the Mac
+      └── host.docker.internal:8090 ──▶ KMS container
+```
+
+### What must match
+
+| Value | Defined in | Must match |
+|---|---|---|
+| Label `app: merchant-service` | `deployment.yaml` template labels | Deployment `selector` and Service `selector` |
+| `merchant-config` | `configmap.yaml` name | `configMapRef.name` |
+| `merchant-secret` | `kubectl create secret` | `secretRef.name` |
+| 8081 | `server.port` in `application.yaml` | `containerPort`, `targetPort`, probe ports |
+| 30081 | `service.yaml` `nodePort` | `containerPort` in `kind-cluster.yaml` |
+| 9081 | `hostPort` in `kind-cluster.yaml` | The address you call |
+| `merchant-service:0.1` | Image tag you build and load | `image` in `deployment.yaml` |
+
+Keys in the ConfigMap and Secret become environment variables, which `application.yaml` reads as `${NAME}`.
+
+## 15. Exact setup, from nothing
+
+Run commands one at a time from `~/Desktop/expresspay-k8s`, with Docker Desktop and MySQL running.
+
+**1. Database** (once). Then set a real password for each user with `ALTER USER`.
+
+```bash
+mysql -u root -p < db/01-schema.sql
+mysql -u root -p < db/02-users.sql
+```
+
+`01-schema.sql` is only for an empty setup.
+
+**2. KMS** (once): follow section 7. If the container exists:
+
+```bash
+docker start expresspay-kms
+```
+
+**3. Image**
+
+```bash
+docker build -t merchant-service:0.1 merchant-service
+```
+
+**4. Cluster** (once)
+
+```bash
+kind create cluster --config k8s/kind-cluster.yaml
+kubectl get nodes
+```
+
+**5. Load the image** (after creating the cluster, and after each new build)
+
+```bash
+kind load docker-image merchant-service:0.1 --name expresspay
+```
+
+**6. Secret** (once per cluster)
+
+```bash
+read -s "DB_PASSWORD?merchant_svc password: " && export DB_PASSWORD
+read -s "ADMIN_PASSWORD?Admin password: " && export ADMIN_PASSWORD
+s=(--from-literal=DB_PASSWORD="$DB_PASSWORD")
+s+=(--from-literal=ADMIN_PASSWORD="$ADMIN_PASSWORD")
+kubectl create secret generic merchant-secret $s
+```
+
+**7. Deploy and verify**
+
+```bash
+kubectl apply -f k8s/merchant-service/
+kubectl rollout status deployment/merchant-service
+kubectl get pods,svc
+curl -i localhost:9081/actuator/health/readiness
+```
+
+### Daily use
+
+| Task | Command |
+|---|---|
+| Stop the cluster | `docker stop expresspay-control-plane expresspay-worker expresspay-worker2` |
+| Start it | `docker start expresspay-control-plane expresspay-worker expresspay-worker2`, then `docker start expresspay-kms` |
+| Redeploy from scratch | `kubectl delete deployment merchant-service`, then `kubectl apply -f k8s/merchant-service/` |
+| After a ConfigMap change | `kubectl apply -f k8s/merchant-service/`, then `kubectl rollout restart deployment/merchant-service` |
+| After a code change | Build with a new tag, load it, change `image` in `deployment.yaml`, apply |
+| Change the Secret | `kubectl delete secret merchant-secret`, repeat step 6, restart the rollout |
+| Delete the cluster | `kind delete cluster --name expresspay` |
+
+## 16. Request logs
+
+Spring Boot does not log each request by default. Tomcat's access log does, and it is switched on with ConfigMap settings, with no code change or rebuild.
+
+Status: tested on a temporary cluster. Add these under `data:` in `k8s/merchant-service/configmap.yaml`.
+
+```yaml
+  SERVER_TOMCAT_ACCESSLOG_ENABLED: "true"
+  SERVER_TOMCAT_ACCESSLOG_DIRECTORY: "/dev"
+  SERVER_TOMCAT_ACCESSLOG_PREFIX: "stdout"
+  SERVER_TOMCAT_ACCESSLOG_SUFFIX: ""
+  SERVER_TOMCAT_ACCESSLOG_FILE_DATE_FORMAT: ""
+  SERVER_TOMCAT_ACCESSLOG_ROTATE: "false"
+  SERVER_TOMCAT_ACCESSLOG_BUFFERED: "false"
+  SERVER_TOMCAT_ACCESSLOG_PATTERN: '%t "%r" status=%s time=%{ms}Tms'
+```
+
+Sample output:
+
+```
+[30/Nov/2026:19:45:40 +0000] "POST /api/v1/merchants HTTP/1.1" status=201 time=655ms
+```
+
+Show only API calls (health probes are logged too):
+
+```bash
+kubectl logs -f deployment/merchant-service | grep --line-buffered /api/
+```
+
+With several Pods, read all of them: `kubectl logs -f -l app=merchant-service --prefix`.
+
+Request logging costs some performance; compare with it on and off during load tests.
+
