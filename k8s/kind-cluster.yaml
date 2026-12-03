@@ -7,5 +7,17 @@ nodes:
       - containerPort: 30081
         hostPort: 9081
         listenAddress: "127.0.0.1"
+      - containerPort: 30082
+        hostPort: 9082
+        listenAddress: "127.0.0.1"
+      - containerPort: 30083
+        hostPort: 9083
+        listenAddress: "127.0.0.1"
+      - containerPort: 30084
+        hostPort: 9084
+        listenAddress: "127.0.0.1"
+      - containerPort: 30085
+        hostPort: 9085
+        listenAddress: "127.0.0.1"
   - role: worker
   - role: worker

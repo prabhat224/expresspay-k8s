@@ -514,7 +514,7 @@ Status: done. Created from `k8s/kind-cluster.yaml` with node image `kindest/node
 |---|---|
 | Cluster name | `expresspay` (kubectl context `kind-expresspay`) |
 | Nodes | 1 control plane, 2 workers, each a Docker container |
-| Port mapping | Mac `127.0.0.1:9081` to node port 30081, for merchant-service later. Can only be set when the cluster is created |
+| Port mappings | Mac `127.0.0.1:9081` to `9085` map to node ports 30081 to 30085, one per service (merchant 30081, order 30082, pg 30083, payment 30084, notification 30085). Can only be set when the cluster is created |
 | Docker resources seen | 8 CPUs, about 7.75 GiB |
 
 ```bash
@@ -699,4 +699,15 @@ kubectl logs -f deployment/merchant-service | grep --line-buffered /api/
 With several Pods, read all of them: `kubectl logs -f -l app=merchant-service --prefix`.
 
 Request logging costs some performance; compare with it on and off during load tests.
+
+## 17. Headlamp (GUI)
+
+Desktop app that reads `~/.kube/config`, so it shows the cluster `kind-expresspay`. Use it to watch; make changes with files and `kubectl`, because edits made in the GUI are not in Git.
+
+```bash
+brew install --cask headlamp
+open -a Headlamp
+```
+
+Useful views: Workloads (Pods, Deployments), Network (Services), Config (ConfigMaps, Secrets), a Pod's logs and events, Nodes.
 
