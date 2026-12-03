@@ -711,3 +711,26 @@ open -a Headlamp
 
 Useful views: Workloads (Pods, Deployments), Network (Services), Config (ConfigMaps, Secrets), a Pod's logs and events, Nodes.
 
+## 18. order-service
+
+Status: code written and tested on a temporary database; under review. The image is not built yet (build it after the review). Kubernetes files are still to be written.
+
+| Item | Value |
+|---|---|
+| Port | 8082 (`SERVER_PORT`); NodePort 30082; Mac `localhost:9082` |
+| Database user | `order_svc`, default in `application.yaml`; password from `DB_PASSWORD` |
+| Variables | `DB_URL`, `DB_POOL_SIZE`, `DB_PASSWORD` (Secret). No KMS and no admin login |
+| Login for callers | HTTP Basic: username = key prefix, password = key secret, checked against `merchant_keys` in the shared database |
+| Health | `/actuator/health/liveness`, `/actuator/health/readiness` (includes `db`) |
+| State | None kept in the app; any number of replicas |
+| Per-request cost | Two queries for login, one or two for the work; no BCrypt |
+| DB connections | Pods x `DB_POOL_SIZE` (MySQL default limit 151, shared with other services) |
+| Image (after the review) | `docker build -t order-service:0.1 order-service`, then `kind load docker-image order-service:0.1 --name expresspay` |
+
+Secret `order-secret` needs only `DB_PASSWORD` (the `order_svc` password).
+
+| API | Result |
+|---|---|
+| `POST /api/v1/orders` | 201; 409 for a repeated `orderId`; 400 for invalid input |
+| `GET /api/v1/orders/{orderId}/status` | 200 with attempts; 404 if the order is not this merchant's |
+
